@@ -74,11 +74,15 @@ local SFX = { jump = 2, walljump = 3, dash = 4, spring = 5, crystal = 6, brk = 7
 local SND, sndOn, curMusic, musH = false, true, nil, nil
 local SND_MSG = "sem soundbank.bin"
 if Sound and Sound.loadBank then
-  local p = findFile("soundbank.bin")
+  local p = findFile("musicas.bin")
+  if p then  -- banco novo: uma musica por mundo
+    MUS = { menu = 0, w1 = 1, w2 = 2, w3 = 3, w4 = 4, w5 = 5, w6 = 6 }
+    SFX = { jump = 7, walljump = 8, dash = 9, spring = 10, crystal = 11, brk = 12, death = 13, berry = 14, clear = 15 }
+  else p = findFile("soundbank.bin") end
   if p then
     if pcall(Sound.loadBank, p) then
       local ok = pcall(function()
-        Sound.loadSFX(MUS.menu); Sound.loadSFX(MUS.stage)
+        Sound.loadSFX(MUS.menu); if MUS.stage then Sound.loadSFX(MUS.stage) end
         for _, id in pairs(SFX) do Sound.loadSFX(id) end
       end)
       SND = ok
@@ -89,6 +93,11 @@ end
 local function music(name)
   if not SND or curMusic == name then return end
   if musH then pcall(Sound.stopSFX, musH); musH = nil end
+  -- so a musica atual (e a do menu) ficam na memoria
+  if MUS.w1 then
+    if curMusic and curMusic ~= "menu" and curMusic ~= name then pcall(Sound.unloadSFX, MUS[curMusic]) end
+    if name ~= "menu" then pcall(Sound.loadSFX, MUS[name]) end
+  end
   curMusic = name
   if not sndOn then return end
   local ok, h = pcall(Sound.startSFX, MUS[name])
@@ -207,7 +216,9 @@ pcall(function()
     if ok and type(v) == "number" then readClock = f; break end
   end
 end)
-local function fadeTo(fn) if not fade then fade = { t = 0, fn = fn } end end
+local function fadeTo(fn, kind, x, y)
+  if not fade then fade = { t = 0, fn = fn, kind = kind or "iris", x = x or 128, y = y or 96 } end
+end
 
 -- gerador de salas (igual ao jogo HTML)
 local function buildRoom(arch, d, W, variant)
@@ -438,6 +449,80 @@ end
 
 local function freeCanvases() end
 
+-- ---------- inimigos (estilo Sonic: pule em cima) ----------
+local foeImg
+local function spawnFoes()
+  if foeImg == nil then foeImg = loadImg("inimigos.png", true) or false end
+  local runs = {}
+  local sr, gr = floor((L.start.y + 8) / 8), floor((L.goal.y + 8) / 8)
+  for y = 3, GH - 1 do
+    local x0
+    for x = 0, GW do
+      local c = x < GW and L.grid[y][x]
+      local ok = (c == "#" or c == "i") and L.grid[y - 1][x] == "." and L.grid[y - 2][x] == "."
+      if ok then x0 = x0 or x
+      elseif x0 then
+        if x - x0 >= 5 and math.abs(y - sr) > 2 and math.abs(y - gr) > 1 then runs[#runs + 1] = { x0 * 8, x * 8, y * 8 } end
+        x0 = nil
+      end
+    end
+  end
+  L.foes = {}
+  for i = 1, min(3, #runs) do
+    local r = runs[1 + floor((i - 1) * #runs / min(3, #runs))]
+    local fly = (i == 2)
+    local y = r[3] - (fly and 22 or 8)
+    L.foes[i] = { x = r[1] + 4, x0 = r[1], x1 = r[2] - 8, y = y, by = y, d = 1, fly = fly }
+  end
+end
+
+local function updateFoes(jh)  -- devolve: "die", "stomp" ou nil
+  local res
+  for i = 1, #L.foes do
+    local e = L.foes[i]
+    if not e.dead then
+      e.x = e.x + e.d * (e.fly and 0.7 or 0.4)
+      if e.x >= e.x1 then e.x, e.d = e.x1, -1 elseif e.x <= e.x0 then e.x, e.d = e.x0, 1 end
+      if e.fly then e.y = e.by + floor(sin(L.tick * 0.08) * 8) end
+      if P.x + 6 > e.x + 1 and P.x < e.x + 7 and P.y + 8 > e.y + 1 and P.y < e.y + 8 then
+        if P.dt > 0 then e.dead = true; res = "stomp"
+        elseif P.vy > 0 and P.y + 8 <= e.y + 6 then  -- caindo em cima
+          e.dead = true; res = "stomp"
+          P.vy = jh and K.JUMP or -3.2; P.jf = jh and true or false; P.dash = 1; P.ry = 0
+        else return "die" end
+      end
+    end
+  end
+  return res
+end
+
+local function drawFoes(cx, cy)
+  local body, wing = hex(S.w == 3 and "2a6aa0" or "c8302a"), hex("8a4ad0")
+  local f = floor(L.tick / 8) % 2
+  for i = 1, #L.foes do
+    local e = L.foes[i]
+    local x, y = floor(e.x) - cx, floor(e.y) - cy
+    if not e.dead and x > -12 and x < 268 and y > -10 and y < 196 then
+      if foeImg then  -- folha 64x32: linha 1 olha p/ direita, linha 2 p/ esquerda
+        screen.blit(SCREEN_UP, x - 4, y - (e.fly and 4 or 8), foeImg, (e.fly and 32 or 0) + f * 16, e.d > 0 and 0 or 16, 16, 16)
+      elseif e.fly then
+        rect(SCREEN_UP, x - 4, y + 1 + f * 3, x + 1, y + 4 + f * 3, wing)
+        rect(SCREEN_UP, x + 7, y + 1 + f * 3, x + 12, y + 4 + f * 3, wing)
+        rect(SCREEN_UP, x + 1, y + 1, x + 7, y + 8, DARK)
+      else
+        rect(SCREEN_UP, x + 1, y + 1, x + 7, y + 3, body)
+        rect(SCREEN_UP, x, y + 3, x + 8, y + 6, body)
+        rect(SCREEN_UP, x + 1 + f, y + 6, x + 3 + f, y + 8, DARK)
+        rect(SCREEN_UP, x + 5 - f, y + 6, x + 7 - f, y + 8, DARK)
+      end
+      if not foeImg then
+        local ex = e.d > 0 and x + 4 or x + 2
+        rect(SCREEN_UP, ex, y + 3, ex + 2, y + 5, WHITE)
+      end
+    end
+  end
+end
+
 -- ---------- colisao ----------
 local function sol(tx, ty)
   if tx < 0 or tx >= GW then return true end
@@ -653,6 +738,7 @@ local function loadRoom()
   local w = WORLDS[S.w]
   skyTop, skyBot, accC = hex(w.sky[1]), hex(w.sky[2]), hex(w.acc)
   buildCanvases()
+  spawnFoes()
   if S.gotBerry then L.ber = {} end
   camX, camY = camTarget()
   parts = {}
@@ -664,6 +750,7 @@ local function startFase(w, f)
 end
 
 local function kill()
+  for i = 1, #L.foes do L.foes[i].dead = false end
   if st ~= "play" then return end
   st = "dead"; stT = 0; S.deaths = S.deaths + 1; SV.deaths = SV.deaths + 1
   burst(P.x * Z + 6, P.y * Z + 8, 16, ORANGE, 3); sfx("death")
@@ -769,6 +856,9 @@ local function playStep(mx, my, jh, pj, pd)
   if ev.spr then burst(cx, cy + 8, 6, YEL, 1.5); sfx("spring") end
   if ev.landed then burst(cx, cy + 8, 4, WHITE, 0.8) end
   if ev.dead then kill(); return false end
+  local hitFoe = updateFoes(jh)
+  if hitFoe == "die" then kill(); return false end
+  if hitFoe then burst(cx, cy + 8, 8, YEL, 2); sfx("brk") end
   for i = #L.ber, 1, -1 do
     local b = L.ber[i]
     if abs(P.x + 3 - (b.x + 4)) < 7 and abs(P.y + 4 - (b.y + 4)) < 8 then
@@ -787,7 +877,7 @@ end
 local function update()
   stT = stT + 1
   tick = tick + 1
-  if st == "title" or st == "select" or st == "win" or st == "transition" then music("menu") else music("stage") end
+  if st == "title" or st == "select" or st == "win" or st == "transition" then music("menu") else music(MUS.stage and "stage" or ("w" .. S.w)) end
   local np, h = Keys.newPress, Keys.held
   if fade then  -- cortina: fecha, troca de tela, abre (jogo parado)
     fade.t = fade.t + 1
@@ -801,7 +891,7 @@ local function update()
     local choice
     if np.A or np.Start then choice = menuSel end
     if Stylus.newPress then for i, b in ipairs(BT_TITLE) do if inside(b) then choice = i end end end
-    if choice == 1 then st = "select" elseif choice == 2 then return false end
+    if choice == 1 then fadeTo(function() st = "select" end) elseif choice == 2 then return false end
 
   elseif st == "select" then
     if np.Left then sel.w = max(1, sel.w - 1) end
@@ -809,12 +899,12 @@ local function update()
     if np.Up then sel.f = max(1, sel.f - 1) end
     if np.Down then sel.f = min(4, sel.f + 1) end
     local go = np.A or np.Start
-    if np.B then st = "title" end
+    if np.B then fadeTo(function() st = "title" end) end
     if Stylus.newPress then
       for i = 1, 6 do if inside(worldBtn(i)) then sel.w = i end end
       for i = 1, 4 do if inside(faseBtn(i)) then if sel.f == i then go = true end; sel.f = i end end
       if inside(BT_GO) then go = true end
-      if inside(BT_BACK) then st = "title" end
+      if inside(BT_BACK) then fadeTo(function() st = "title" end) end
     end
     if go and unlockedIdx(sel.w, sel.f) then fadeTo(function() startFase(sel.w, sel.f) end) end
 
@@ -853,7 +943,7 @@ local function update()
     end
 
   elseif st == "dead" then
-    if stT > 36 then loadRoom(); st = "play" end
+    if stT > 30 then fadeTo(function() loadRoom(); st = "play" end) end
 
   elseif st == "pause" then
     if np.Up then menuSel = max(1, menuSel - 1) end
@@ -864,11 +954,11 @@ local function update()
     if Stylus.newPress then for i, b in ipairs(BT_PAUSE) do if inside(b) then choice = i end end end
     if choice == 1 then st = "play"
     elseif choice == 2 then st = "play"; kill()
-    elseif choice == 3 then saveGame(); freeCanvases(); st = "select"
+    elseif choice == 3 then fadeTo(function() saveGame(); st = "select" end)
     elseif choice == 4 then setSound(not sndOn) end
 
   elseif st == "clear" then
-    if stT > 30 and (np.A or np.Start or (Stylus.newPress and inside(BT_CLEAR))) then fadeTo(nextFase) end
+    if stT > 30 and (np.A or np.Start or (Stylus.newPress and inside(BT_CLEAR))) then fadeTo(nextFase, "bars") end
 
   elseif st == "transition" then
     -- tela de transicao entre mundos (auto apos ~2.5s ou botao)
@@ -877,7 +967,7 @@ local function update()
     end
 
   elseif st == "win" then
-    if stT > 60 and (np.A or np.Start or Stylus.newPress) then st = "title"; menuSel = 1 end
+    if stT > 60 and (np.A or np.Start or Stylus.newPress) then fadeTo(function() st = "title"; menuSel = 1 end, "bars") end
   end
 
   for i = #parts, 1, -1 do
@@ -917,6 +1007,8 @@ local function drawScene()
       end
     end
   end
+
+  drawFoes(cx, cy)
 
   for _, m in ipairs(L.mp) do
     local sx, sy = S2(m.x) - cx, S2(m.y) - cy
@@ -1145,8 +1237,33 @@ local function draw()
   end
 end
 
+local swipe, lastSt = 0, "title"
 local function drawFade()
+  -- persianas rapidas ao pausar e voltar
+  if st ~= lastSt then
+    if st == "pause" or lastSt == "pause" then swipe = 8 end
+    lastSt = st
+  end
+  if swipe > 0 then
+    for i = 0, 11 do rect(SCREEN_UP, 0, i * 16, 256, i * 16 + swipe, DARK) end
+    swipe = swipe - 1
+  end
   if not fade then return end
+  if fade.kind == "iris" then  -- circulo que fecha e abre, em faixas de 8px
+    local k = fade.t <= 14 and fade.t / 14 or (28 - fade.t) / 14
+    local R, mx = (1 - k) * 290, fade.x
+    for y = 0, 184, 8 do
+      local d = y + 4 - fade.y
+      local h = R * R > d * d and floor(sqrt(R * R - d * d)) or 0
+      if h == 0 then rect(SCREEN_UP, 0, y, 256, y + 8, DARK)
+      else
+        local a, b = mx - h, mx + h
+        if a > 0 then rect(SCREEN_UP, 0, y, a, y + 8, DARK); rect(SCREEN_UP, a, y, a + 2, y + 8, SCARF) end
+        if b < 256 then rect(SCREEN_UP, b, y, 256, y + 8, DARK); rect(SCREEN_UP, b - 2, y, b, y + 8, SCARF) end
+      end
+    end
+    return
+  end
   local k = fade.t <= 14 and fade.t / 14 or (28 - fade.t) / 14
   for i = 0, 7 do
     local p = max(0, min(1, k * 1.5 - i * 0.07))
