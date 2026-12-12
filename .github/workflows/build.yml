@@ -24,6 +24,7 @@ jobs:
       - name: Compilar
         run: |
           cd mlds
+          echo "LDFLAGS += -Wl,--defsym=__dtcm_data_size=8192" >> Makefile
           make LUAVER=52 GAME_TITLE="Fenn Climb" GAME_SUBTITLE="MicroLua"
           cp MicroLua*.nds ../fennclimb.nds
       - uses: actions/upload-artifact@v4
