@@ -451,52 +451,144 @@ local function freeCanvases() end
 
 -- ---------- inimigos (estilo Sonic: pule em cima) ----------
 local foeImg
+local bossImg, fxImg, rayImg, jumpImg
+local bossMode = false
+local boss, fxs, shake = nil, {}, 0
+local function img(n) return loadImg(n, true) or false end
+-- desenha um pedaco da folha recortando nas bordas da tela
+local function clip(im, x, y, u, v, w, h)
+  if x < 0 then u, w, x = u - x, w + x, 0 end
+  if y < 0 then v, h, y = v - y, h + y, 0 end
+  w, h = min(w, 256 - x), min(h, 192 - y)
+  if w > 0 and h > 0 then screen.blit(SCREEN_UP, x, y, im, u, v, w, h) end
+end
+local function boom(x, y, sk)  -- x,y logicos
+  fxs[#fxs + 1] = { x = x * Z, y = y * Z, t = 0 }
+  shake = max(shake, sk or 6)
+end
+
+local function arena()  -- 6-4: sala do chefe
+  for y = 0, GH - 1 do
+    for x = 0, GW - 1 do
+      L.grid[y][x] = (y >= 36 or x == 0 or x == GW - 1 or (y == 30 and (x < 6 or x > 25))) and "#" or "."
+    end
+  end
+  L.spr, L.cry, L.ber, L.mp, L.wind = {}, {}, {}, {}, 0
+  L.start = { x = 32, y = 280 }
+  P.x, P.y = 32, 280
+  L.goal = { x = -200, y = -200 }  -- a saida aparece quando o chefe cai
+  boss = { x = 200, y = 288, d = -1, st = "wait", t = 0, n = 0, vx = 0, vy = 0, hp = 5, inv = 0, php = 3, pinv = 60, die = 0 }
+end
+
 local function spawnFoes()
-  if foeImg == nil then foeImg = loadImg("inimigos.png", true) or false end
+  if foeImg == nil then foeImg, bossImg, fxImg = img("inimigos.png"), img("chefe.png"), img("fx.png")
+  if rayImg == nil then rayImg, jumpImg = img("raio.png"), img("raposa_pulo.png") end end
+  boss, fxs, shake, L.foes = nil, {}, 0, {}
+  if bossMode then arena(); return end
   local runs = {}
   local sr, gr = floor((L.start.y + 8) / 8), floor((L.goal.y + 8) / 8)
   local function air(x, y) return y >= 0 and L.grid[y][x] == "." end
-  for y = 4, GH - 1 do
-    local x0, high = nil, true
-    for x = 0, GW do
-      local c = x < GW and L.grid[y][x]
-      if (c == "#" or c == "i") and air(x, y - 1) and air(x, y - 2) then
-        x0 = x0 or x
-        high = high and air(x, y - 3) and air(x, y - 4)  -- espaco para voar
-      elseif x0 then
-        if x - x0 >= 5 and math.abs(y - sr) > 2 and math.abs(y - gr) > 1 then
-          runs[#runs + 1] = { x0 * 8, x * 8, y * 8, high }
-        end
-        x0, high = nil, true
+  local function busy(x0, x1, y)  -- mola, cristal ou morango no caminho
+    for _, list in ipairs({ L.spr, L.cry, L.ber }) do
+      for _, e in ipairs(list) do
+        if e.x > x0 - 8 and e.x < x1 and e.y > y - 28 and e.y < y then return true end
       end
     end
   end
-  L.foes = {}
+  for y = 4, GH - 1 do
+    local x0
+    for x = 0, GW do
+      local c = x < GW and L.grid[y][x]
+      if (c == "#" or c == "i") and air(x, y - 1) and air(x, y - 2) then x0 = x0 or x
+      elseif x0 then
+        if x - x0 >= 6 and math.abs(y - sr) > 2 and math.abs(y - gr) > 1 and not busy(x0 * 8, x * 8, y * 8) then
+          runs[#runs + 1] = { x0 * 8, x * 8, y * 8 }
+        end
+        x0 = nil
+      end
+    end
+  end
   local n = min(3, #runs)
   for i = 1, n do
     local r = runs[1 + floor((i - 1) * #runs / n)]
-    local fly = (i == 2) and r[4]
-    -- x,y = canto do sprite 16x16; a colisao fica dentro dele
-    local y = r[3] - (fly and 27 or 16)
-    L.foes[i] = { x = r[1] + 8, x0 = r[1], x1 = r[2] - 16, y = y, by = y, d = 1, fly = fly }
+    local fly = (i == 2) and air(floor(r[1] / 8) + 2, floor(r[3] / 8) - 3)
+    local y = r[3] - (fly and 18 or 32 / 3)  -- logico; na tela vira 16x16
+    L.foes[i] = { x = r[1] + 4, x0 = r[1], x1 = r[2] - 11, y = y, by = y, d = 1, fly = fly }
   end
 end
 
+local function stompBounce(jh)
+  P.vy = jh and K.JUMP or -3.2; P.jf = jh and true or false; P.dash = 1; P.ry = 0
+end
+
+-- raposa de metal: x = centro, y = pes (logico)
+local BOSS_MOVES = { "run", "beam", "jump", "run", "jump", "beam" }
+local function updateBoss(jh)
+  local b = boss
+  if b.die > 0 then
+    b.die = b.die + 1
+    if b.die % 8 == 0 then boom(b.x + (b.die * 7) % 24 - 12, b.y - (b.die * 5) % 20, 5) end
+    if b.die > 90 then L.goal = { x = 124, y = 280 }; boss = nil end
+    return
+  end
+  b.t = b.t + 1
+  if b.inv > 0 then b.inv = b.inv - 1 end
+  if b.pinv > 0 then b.pinv = b.pinv - 1 end
+  local rage = 5 - b.hp  -- fica mais rapido a cada golpe
+  local function go(state) b.st, b.t = state, 0 end
+  if b.st == "wait" then
+    b.d = P.x + 3 < b.x and -1 or 1
+    if b.t > 45 - rage * 6 then
+      b.n = b.n % #BOSS_MOVES + 1
+      local m = BOSS_MOVES[b.n]
+      b.d = b.x > 128 and -1 or 1  -- corre/pula para o outro lado
+      if m == "jump" then b.vy, b.vx = -5.2, ((b.d < 0 and 36 or 220) - b.x) / 40 end
+      if m == "beam" then b.d = P.x + 3 < b.x and -1 or 1 end
+      go(m)
+    end
+  elseif b.st == "run" then
+    if b.t > 20 then b.x = b.x + b.d * (2.3 + rage * 0.2) end  -- 20 quadros de aviso
+    if (b.d < 0 and b.x <= 24) or (b.d > 0 and b.x >= 232) then b.x = b.d < 0 and 24 or 232; go("wait") end
+  elseif b.st == "jump" then
+    b.x, b.y, b.vy = b.x + b.vx, b.y + b.vy, b.vy + 0.26
+    if b.y >= 288 then b.y = 288; boom(b.x, b.y, 8); go("wait") end
+  elseif b.t > 75 then go("wait")  -- beam: 45 carregando, 30 disparando
+  end
+  local px, pb = P.x + 3, P.y + 8  -- centro e pes da raposa
+  -- raio: faixa baixa na frente dele, pule por cima
+  if b.st == "beam" and b.t > 45 and b.pinv == 0 and (px - b.x) * b.d > 8 and pb > b.y - 12 and P.y < b.y - 4 then
+    b.php, b.pinv = b.php - 1, 80; P.vx, P.vy = b.d * 2, -3; boom(px, P.y + 4, 8)
+  end
+  if math.abs(px - b.x) < 10 and pb > b.y - 17 and P.y < b.y then
+    if P.vy > 0 and pb <= b.y - 8 then  -- por cima: dano no chefe
+      stompBounce(jh); P.vx = px < b.x and -1.5 or 1.5
+      if b.inv == 0 then
+        b.hp, b.inv = b.hp - 1, 60; boom(b.x, b.y - 14, 12)
+        if b.hp == 0 then b.die = 1 end
+        return "stomp"
+      end
+    elseif b.pinv == 0 and b.inv == 0 then  -- de frente: dano em voce
+      b.php, b.pinv = b.php - 1, 80; P.vx, P.vy = (px < b.x and -2.5 or 2.5), -3; boom(px, P.y + 4, 8)
+    end
+  end
+  if b.php <= 0 then return "die" end
+end
+
 local function updateFoes(jh)  -- devolve: "die", "stomp" ou nil
+  if boss then return updateBoss(jh) end
   local res
   for i = 1, #L.foes do
     local e = L.foes[i]
     if not e.dead then
-      e.x = e.x + e.d * (e.fly and 0.7 or 0.4)
+      e.x = e.x + e.d * (e.fly and 0.6 or 0.35)
       if e.x >= e.x1 then e.x, e.d = e.x1, -1 elseif e.x <= e.x0 then e.x, e.d = e.x0, 1 end
-      if e.fly then e.y = e.by + floor(sin(L.tick * 0.08) * 5) end
-      local top, bot = e.y + (e.fly and 3 or 5), e.y + (e.fly and 14 or 16)
-      if P.x + 6 > e.x + 2 and P.x < e.x + 14 and P.y + 8 > top and P.y < bot then
+      if e.fly then e.y = e.by + sin(L.tick * 0.08) * 4 end
+      local top, bot = e.y + (e.fly and 1.5 or 3), e.y + (e.fly and 9 or 10.6)
+      if P.x + 6 > e.x + 1.5 and P.x < e.x + 9 and P.y + 8 > top and P.y < bot then
         if P.dt > 0 then e.dead = true; res = "stomp"
-        elseif P.vy > 0 and P.y + 8 <= top + 7 then  -- caindo em cima
-          e.dead = true; res = "stomp"
-          P.vy = jh and K.JUMP or -3.2; P.jf = jh and true or false; P.dash = 1; P.ry = 0
+        elseif P.vy > 0 and P.y + 8 <= top + 5 then e.dead = true; res = "stomp"; stompBounce(jh)
         else return "die" end
+        boom(e.x + 5, e.y + 6)
       end
     end
   end
@@ -507,16 +599,50 @@ local function drawFoes(cx, cy)
   local f = floor(L.tick / 8) % 2
   for i = 1, #L.foes do
     local e = L.foes[i]
-    local x, y = floor(e.x) - cx, floor(e.y) - cy
-    if not e.dead and x > -16 and x < 256 and y > -16 and y < 192 then
-      if foeImg then  -- folha 64x32: linha 1 olha p/ direita, linha 2 p/ esquerda
-        screen.blit(SCREEN_UP, x, y, foeImg, (e.fly and 32 or 0) + f * 16, e.d > 0 and 0 or 16, 16, 16)
-      else
-        rect(SCREEN_UP, x + 2, y + (e.fly and 3 or 5), x + 14, y + (e.fly and 14 or 16), RED)
-        local ex = e.d > 0 and x + 9 or x + 4
-        rect(SCREEN_UP, ex, y + 7, ex + 3, y + 10, WHITE)
+    if not e.dead then
+      local x, y = floor(e.x * Z) - cx, floor(e.y * Z) - cy  -- logico -> tela
+      if foeImg then clip(foeImg, x, y, (e.fly and 32 or 0) + f * 16, e.d > 0 and 0 or 16, 16, 16)
+      elseif x > 0 and x < 240 and y > 0 and y < 176 then rect(SCREEN_UP, x + 2, y + 4, x + 14, y + 15, RED) end
+    end
+  end
+  local b = boss
+  if b then
+    local x, y = floor(b.x * Z) - cx, floor(b.y * Z) - cy
+    local beam = b.st == "beam" and b.die == 0
+    if b.inv % 6 < 3 or b.die > 0 then
+      local fr = 0
+      if b.die > 0 or b.inv > 45 then fr = 7
+      elseif beam then fr = b.t > 45 and 6 or 5
+      elseif b.st == "jump" then fr = b.vy < 0 and 3 or 4
+      elseif b.st == "run" and b.t > 20 then fr = 1 + floor(b.t / 5) % 2 end
+      if bossImg then clip(bossImg, x - 16, y - 31, fr * 32, b.d > 0 and 0 or 32, 32, 32)
+      else clip(TILES, x - 6, y - 12, 0, 0, TS, TS) end
+    end
+    if beam then
+      local m, ry, f = x + b.d * 12, y - 11, floor(b.t / 3) % 2
+      if b.t > 45 then  -- raio: segmentos repetidos ate a borda
+        if rayImg then
+          local q = m
+          while (b.d > 0 and q < 256) or (b.d < 0 and q > 0) do
+            clip(rayImg, b.d > 0 and q or q - 32, ry - 8, f * 32, 0, 32, 16)
+            q = q + b.d * 32
+          end
+          clip(rayImg, m - 8, ry - 8, f * 16, 16, 16, 16)
+        end
+      elseif b.t % 8 < 4 and ry > 0 and ry < 190 then  -- mira: aviso
+        local a, z = b.d > 0 and m or 0, b.d > 0 and 256 or m
+        a, z = max(0, a), min(256, z)
+        if z > a then rect(SCREEN_UP, a, ry, z, ry + 1, RED) end
       end
     end
+    for i = 1, 3 do rect(SCREEN_UP, i * 12 - 6, 6, i * 12 + 3, 13, i <= b.php and ORANGE or PANEL) end
+    for i = 1, 5 do rect(SCREEN_UP, 178 + i * 12, 6, 187 + i * 12, 13, i <= b.hp and RED or PANEL) end
+  end
+  for i = #fxs, 1, -1 do
+    local q = fxs[i]
+    if fxImg then clip(fxImg, floor(q.x) - cx - 8, floor(q.y) - cy - 8, floor(q.t / 4) * 16, 0, 16, 16) end
+    q.t = q.t + 1
+    if q.t >= 16 then table.remove(fxs, i) end
   end
 end
 
@@ -742,6 +868,7 @@ local function loadRoom()
 end
 
 local function startFase(w, f)
+  bossMode = false
   S = { w = w, f = f, deaths = 0, frames = 0, berries = 0, gotBerry = false }
   loadRoom(); st = "play"; banT = 150
 end
@@ -766,6 +893,10 @@ local function nextFase()
     w = w + 1
     f = 1
     if w > 6 then
+      if not bossMode then  -- depois da ultima fase vem o chefe
+        bossMode = true; loadRoom(); st = "play"; banT = 150
+        return
+      end
       freeCanvases()
       st = "win"
       stT = 0
@@ -845,7 +976,7 @@ local function playStep(mx, my, jh, pj, pd)
   if banT > 0 then banT = banT - 1 end
   local ev = step(mx, my, jh, pj, pd)
   local cx, cy = P.x * Z + 6, P.y * Z + 8
-  if ev.jumped then sfx("jump") end
+  if ev.jumped then sfx("jump"); burst(cx, cy + 4, 4, GREY, 1) end
   if ev.wjump then sfx("walljump") end
   if ev.cry then sfx("crystal") end
   if ev.dashed then burst(cx, cy, 10, CYAN, 2); sfx("dash") end
@@ -866,7 +997,10 @@ local function playStep(mx, my, jh, pj, pd)
     end
   end
   local gl = L.goal
-  if P.x + 6 > gl.x and P.x < gl.x + 8 and P.y + 8 > gl.y - 8 and P.y < gl.y + 8 then faseClear(); return false end
+  if P.x + 6 > gl.x and P.x < gl.x + 8 and P.y + 8 > gl.y - 8 and P.y < gl.y + 8 then
+    if bossMode then bossMode = false; st = "win"; stT = 0 else faseClear() end
+    return false
+  end
   return true
 end
 
@@ -987,6 +1121,10 @@ local function drawScene()
   if ty - camY > 56 then camY = ty - 56 elseif camY - ty > 56 then camY = ty + 56 end
   local cx, cy = floor(camX + 0.5), floor(camY + 0.5)
 
+  if shake > 0 then
+    shake = shake - 1
+    cy = max(0, min(MAXCY, cy + (shake % 4 < 2 and 2 or -2)))
+  end
   drawBg(getMenuBg(S.w), floor(cx * 0.1), floor(cy * 0.25))
   local x0, x1, blit, grid = cx - TS, cx + SW, screen.blit, L.grid
   for ty = floor(cy / TS), min(GH - 1, floor((cy + SH - 1) / TS)) do
@@ -1056,7 +1194,12 @@ local function drawScene()
         end
       end
     end
-    screen.blit(SCREEN_UP, px, py, FOX, fr * FS, row * FS, FS, FS)
+    if jumpImg and not P.onG and not P.sl and P.dt == 0 then  -- pose conforme a velocidade do salto
+      local q = P.vy < -3 and 0 or (P.vy < -0.8 and 1 or (P.vy < 1.2 and 2 or 3))
+      screen.blit(SCREEN_UP, px, py, jumpImg, q * FS, row * FS, FS, FS)
+    else
+      screen.blit(SCREEN_UP, px, py, FOX, fr * FS, row * FS, FS, FS)
+    end
   end
 
   for _, q in ipairs(parts) do
