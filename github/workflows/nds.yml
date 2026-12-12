@@ -1,0 +1,32 @@
+name: Gerar NDS
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: skylyrac/blocksds:slim-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: asiekierka/micro-lua-ds
+          path: mlds
+          submodules: recursive
+      - name: Instalar bibliotecas
+        run: wf-pacman -S --noconfirm blocksds-ulibrary toolchain-gcc-arm-none-eabi-zlib toolchain-gcc-arm-none-eabi-libpng16
+      - name: Colocar o jogo dentro do MicroLua
+        run: |
+          for f in index.lua tiles.png fox.png soundbank.bin; do
+            test -f "$f" || { echo "FALTA o arquivo $f"; exit 1; }
+          done
+          mkdir -p mlds/Fat/game
+          cp index.lua *.png soundbank.bin mlds/Fat/game/
+          printf 'System.changeDirectory("nitro:/game/")\ndofile("nitro:/game/index.lua")\n' > mlds/Fat/lua/libs/shell.lua
+      - name: Compilar
+        run: |
+          cd mlds
+          make LUAVER=52 GAME_TITLE="Fenn Climb" GAME_SUBTITLE="MicroLua"
+          cp MicroLua*.nds ../fennclimb.nds
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fennclimb
+          path: fennclimb.nds
