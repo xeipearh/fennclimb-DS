@@ -21,16 +21,17 @@ jobs:
           mkdir -p mlds/Fat/game
           cp index.lua *.png soundbank.bin mlds/Fat/game/
           printf 'System.changeDirectory("nitro:/game/")\ndofile("nitro:/game/index.lua")\n' > mlds/Fat/lua/libs/shell.lua
-   
+        
       - name: Compilar
         run: |
           cd mlds
+          cp ../icone.gif icon.gif 2>/dev/null || true
           echo "LDFLAGS += -Wl,--defsym=__dtcm_data_size=8192" >> Makefile
-          make LUAVER=52 GAME_TITLE="Fenn Climb" GAME_SUBTITLE="MicroLua"
+          make LUAVER=52 GAME_TITLE="Fenn Climb" GAME_SUBTITLE="MicroLua" GAME_ICON="../icone.gif"
           cp MicroLua*.nds ../fennclimb.nds
-          ndstool -f ../fennclimb.nds -bi ../icone.gif "Fenn Climb;MicroLua"
 
       - uses: actions/upload-artifact@v4
+
         with:
           name: fennclimb
           path: fennclimb.nds
