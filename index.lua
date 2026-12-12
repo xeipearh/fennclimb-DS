@@ -455,24 +455,30 @@ local function spawnFoes()
   if foeImg == nil then foeImg = loadImg("inimigos.png", true) or false end
   local runs = {}
   local sr, gr = floor((L.start.y + 8) / 8), floor((L.goal.y + 8) / 8)
-  for y = 3, GH - 1 do
-    local x0
+  local function air(x, y) return y >= 0 and L.grid[y][x] == "." end
+  for y = 4, GH - 1 do
+    local x0, high = nil, true
     for x = 0, GW do
       local c = x < GW and L.grid[y][x]
-      local ok = (c == "#" or c == "i") and L.grid[y - 1][x] == "." and L.grid[y - 2][x] == "."
-      if ok then x0 = x0 or x
+      if (c == "#" or c == "i") and air(x, y - 1) and air(x, y - 2) then
+        x0 = x0 or x
+        high = high and air(x, y - 3) and air(x, y - 4)  -- espaco para voar
       elseif x0 then
-        if x - x0 >= 5 and math.abs(y - sr) > 2 and math.abs(y - gr) > 1 then runs[#runs + 1] = { x0 * 8, x * 8, y * 8 } end
-        x0 = nil
+        if x - x0 >= 5 and math.abs(y - sr) > 2 and math.abs(y - gr) > 1 then
+          runs[#runs + 1] = { x0 * 8, x * 8, y * 8, high }
+        end
+        x0, high = nil, true
       end
     end
   end
   L.foes = {}
-  for i = 1, min(3, #runs) do
-    local r = runs[1 + floor((i - 1) * #runs / min(3, #runs))]
-    local fly = (i == 2)
-    local y = r[3] - (fly and 22 or 8)
-    L.foes[i] = { x = r[1] + 4, x0 = r[1], x1 = r[2] - 8, y = y, by = y, d = 1, fly = fly }
+  local n = min(3, #runs)
+  for i = 1, n do
+    local r = runs[1 + floor((i - 1) * #runs / n)]
+    local fly = (i == 2) and r[4]
+    -- x,y = canto do sprite 16x16; a colisao fica dentro dele
+    local y = r[3] - (fly and 27 or 16)
+    L.foes[i] = { x = r[1] + 8, x0 = r[1], x1 = r[2] - 16, y = y, by = y, d = 1, fly = fly }
   end
 end
 
@@ -483,10 +489,11 @@ local function updateFoes(jh)  -- devolve: "die", "stomp" ou nil
     if not e.dead then
       e.x = e.x + e.d * (e.fly and 0.7 or 0.4)
       if e.x >= e.x1 then e.x, e.d = e.x1, -1 elseif e.x <= e.x0 then e.x, e.d = e.x0, 1 end
-      if e.fly then e.y = e.by + floor(sin(L.tick * 0.08) * 8) end
-      if P.x + 6 > e.x + 1 and P.x < e.x + 7 and P.y + 8 > e.y + 1 and P.y < e.y + 8 then
+      if e.fly then e.y = e.by + floor(sin(L.tick * 0.08) * 5) end
+      local top, bot = e.y + (e.fly and 3 or 5), e.y + (e.fly and 14 or 16)
+      if P.x + 6 > e.x + 2 and P.x < e.x + 14 and P.y + 8 > top and P.y < bot then
         if P.dt > 0 then e.dead = true; res = "stomp"
-        elseif P.vy > 0 and P.y + 8 <= e.y + 6 then  -- caindo em cima
+        elseif P.vy > 0 and P.y + 8 <= top + 7 then  -- caindo em cima
           e.dead = true; res = "stomp"
           P.vy = jh and K.JUMP or -3.2; P.jf = jh and true or false; P.dash = 1; P.ry = 0
         else return "die" end
@@ -497,27 +504,17 @@ local function updateFoes(jh)  -- devolve: "die", "stomp" ou nil
 end
 
 local function drawFoes(cx, cy)
-  local body, wing = hex(S.w == 3 and "2a6aa0" or "c8302a"), hex("8a4ad0")
   local f = floor(L.tick / 8) % 2
   for i = 1, #L.foes do
     local e = L.foes[i]
     local x, y = floor(e.x) - cx, floor(e.y) - cy
-    if not e.dead and x > -12 and x < 268 and y > -10 and y < 196 then
+    if not e.dead and x > -16 and x < 256 and y > -16 and y < 192 then
       if foeImg then  -- folha 64x32: linha 1 olha p/ direita, linha 2 p/ esquerda
-        screen.blit(SCREEN_UP, x - 4, y - (e.fly and 4 or 8), foeImg, (e.fly and 32 or 0) + f * 16, e.d > 0 and 0 or 16, 16, 16)
-      elseif e.fly then
-        rect(SCREEN_UP, x - 4, y + 1 + f * 3, x + 1, y + 4 + f * 3, wing)
-        rect(SCREEN_UP, x + 7, y + 1 + f * 3, x + 12, y + 4 + f * 3, wing)
-        rect(SCREEN_UP, x + 1, y + 1, x + 7, y + 8, DARK)
+        screen.blit(SCREEN_UP, x, y, foeImg, (e.fly and 32 or 0) + f * 16, e.d > 0 and 0 or 16, 16, 16)
       else
-        rect(SCREEN_UP, x + 1, y + 1, x + 7, y + 3, body)
-        rect(SCREEN_UP, x, y + 3, x + 8, y + 6, body)
-        rect(SCREEN_UP, x + 1 + f, y + 6, x + 3 + f, y + 8, DARK)
-        rect(SCREEN_UP, x + 5 - f, y + 6, x + 7 - f, y + 8, DARK)
-      end
-      if not foeImg then
-        local ex = e.d > 0 and x + 4 or x + 2
-        rect(SCREEN_UP, ex, y + 3, ex + 2, y + 5, WHITE)
+        rect(SCREEN_UP, x + 2, y + (e.fly and 3 or 5), x + 14, y + (e.fly and 14 or 16), RED)
+        local ex = e.d > 0 and x + 9 or x + 4
+        rect(SCREEN_UP, ex, y + 7, ex + 3, y + 10, WHITE)
       end
     end
   end
