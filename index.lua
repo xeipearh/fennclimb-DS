@@ -452,7 +452,8 @@ local function freeCanvases() end
 -- ---------- inimigos (estilo Sonic: pule em cima) ----------
 local foeImg
 local bossImg, fxImg, rayImg
-local bossMode = false
+local bossMode, ending, introSeen = false, false, false
+local startCut, cutUpdate, cutDraw
 local boss, fxs, shake = nil, {}, 0
 local function img(n) return loadImg(n, true) or false end
 -- desenha um pedaco da folha recortando nas bordas da tela
@@ -486,6 +487,7 @@ local function arena()  -- 6-4: sala do chefe
       t.u, t.v = col * TS, 10 * TS
     end
   end
+  for y = 38, GH - 1 do L.rows[y] = {} end
   L.goal = { x = -200, y = -200 }  -- a saida aparece quando o chefe cai
   boss = { x = 200, y = 288, d = -1, st = "wait", t = 0, n = 0, vx = 0, vy = 0, hp = 5, inv = 0, php = 3, pinv = 60, die = 0 }
 end
@@ -538,7 +540,7 @@ local function updateBoss(jh)
   if b.die > 0 then
     b.die = b.die + 1
     if b.die % 8 == 0 then boom(b.x + (b.die * 7) % 24 - 12, b.y - (b.die * 5) % 20, 5) end
-    if b.die > 90 then L.goal = { x = 124, y = 280 }; boss = nil end
+    if b.die > 90 then boss = nil; ending = true end
     return
   end
   b.t = b.t + 1
@@ -971,7 +973,7 @@ local function countBerries()
   for w = 1, 6 do for f = 1, 4 do if hasBerry(w, f) then n = n + 1 end end end
   return n
 end
-local BT_TITLE = { { 56, 40, 200, 72, "JOGAR" }, { 56, 84, 200, 108, "SAIR" } }
+local BT_TITLE = { { 56, 40, 200, 72, "JOGAR" }, { 56, 84, 200, 108, "FASES" } }
 local BT_PAUSE = { { 48, 44, 208, 66, "CONTINUAR" }, { 48, 72, 208, 94, "REINICIAR SALA" }, { 48, 100, 208, 122, "VOLTAR AO MAPA" }, { 48, 128, 208, 150, "SOM" } }
 local BT_PLAY = { { 8, 166, 96, 186 }, { 160, 166, 248, 186 } }
 local BT_CLEAR = { 48, 140, 208, 166 }
@@ -1020,6 +1022,11 @@ local function update()
   tick = tick + 1
   if st == "title" or st == "select" or st == "win" or st == "transition" then music("menu") else music(MUS.stage and "stage" or ("w" .. S.w)) end
   local np, h = Keys.newPress, Keys.held
+  if ending and not fade then
+    ending = false
+    fadeTo(function() bossMode = false; startCut("final") end, "bars")
+  end
+  if st == "cut" and not fade then return cutUpdate(np) end
   if fade then  -- cortina: fecha, troca de tela, abre (jogo parado)
     fade.t = fade.t + 1
     if fade.t == 14 then fade.fn() end
@@ -1032,7 +1039,8 @@ local function update()
     local choice
     if np.A or np.Start then choice = menuSel end
     if Stylus.newPress then for i, b in ipairs(BT_TITLE) do if inside(b) then choice = i end end end
-    if choice == 1 then fadeTo(function() st = "select" end) elseif choice == 2 then return false end
+    if choice == 1 then fadeTo(function() startCut("intro") end, "bars")
+    elseif choice == 2 then fadeTo(function() st = "select" end) end
 
   elseif st == "select" then
     if np.Left then sel.w = max(1, sel.w - 1) end
@@ -1153,6 +1161,10 @@ local function drawScene()
     end
   end
 
+  if bossMode then
+    local fy = 38 * TS - cy
+    if fy < 192 then rect(SCREEN_UP, 0, max(0, fy), 256, 192, DARK) end
+  end
   drawFoes(cx, cy)
 
   for _, m in ipairs(L.mp) do
@@ -1425,12 +1437,118 @@ local function drawFade()
   end
 end
 
+-- ---------- cutscenes ----------
+local cut = { name = "intro", i = 1, t = 0 }
+local TEXT = {
+  intro = { { "Na floresta, a raposa guardava", "seus preciosos morangos." },
+            { "Ate que um robo apareceu...", "e roubou todos eles!" },
+            { "Depois, espalhou os morangos", "por varios mundos." },
+            { "A raposa nao vai deixar barato.", "Hora de recuperar tudo!" } },
+  final = { { "O robo nao aguentou.", "Seus circuitos vao explodir!" },
+            { "Com os morangos de volta,", "a nave chega para o resgate." },
+            { "La de cima, ela ve o vilao explodir", "e segue rumo a casa.  FIM" } },
+}
+startCut = function(name)
+  cut.name, cut.i, cut.t, st = name, 1, 0, "cut"
+  bossImg = bossImg or img("chefe.png")
+  fxImg = fxImg or img("fx.png")
+  cut.ship = cut.ship or img("nave.png")
+  cut.planet = cut.planet or img("planeta.png")
+  if name == "final" then cut.fim = cut.fim or img("final.png") end
+end
+local function leave()
+  if cut.name == "intro" then  -- comeca na fase mais avancada ja liberada
+    local n = max(1, min(24, SV.unlocked))
+    sel.w, sel.f = floor((n - 1) / 4) + 1, (n - 1) % 4 + 1
+    startFase(sel.w, sel.f)
+  else st, stT = "win", 0 end
+end
+cutUpdate = function(np)
+  cut.t = cut.t + 1
+  music("menu")
+  if np.Start then fadeTo(leave)
+  elseif np.A or Stylus.newPress or cut.t > ((cut.name == "final" and cut.i == 3) and 900 or 360) then
+    if cut.i < #TEXT[cut.name] then fadeTo(function() cut.i, cut.t = cut.i + 1, 0 end, "bars")
+    else fadeTo(leave, "bars") end
+  end
+  return true
+end
+local function fox(x, y, fr, left) clip(FOX, x, y, fr * 24, left and 24 or 0, 24, 24) end
+local function robot(x, y, fr, left) if bossImg then clip(bossImg, x, y, fr * 32, left and 32 or 0, 32, 32) end end
+local function berry(x, y) clip(TILES, floor(x), floor(y), 48, 72, 12, 12) end
+local function bum(x, y, t) if fxImg then clip(fxImg, floor(x), floor(y), floor(t / 4) % 4 * 16, 0, 16, 16) end end
+cutDraw = function()
+  local n, i, t = cut.name, cut.i, cut.t
+  local run = 2 + floor(t / 6) % 2
+  local wbg = n == "intro" and ({ 1, 1, 4, 1 })[i] or ({ 7, 1, 4 })[i]
+  if n == "final" and i == 3 and cut.fim then  -- ultima cena: ilustracao + explosoes
+    screen.blit(SCREEN_UP, 0, 0, cut.fim, 0, 0, 256, 192)
+    for k = 0, 3 do
+      local q = t + k * 7
+      bum(140 + (k * 29 + floor(q / 16) * 17) % 84, 26 + (k * 19 + floor(q / 16) * 11) % 60, q)
+    end
+  else
+  drawBg({ wi = wbg }, i == 3 and n == "final" and t or 0, 40)
+  if not (n == "final" and i == 3) and not (n == "intro" and i == 3) then
+    rect(SCREEN_UP, 0, 160, 256, 162, WHITE); rect(SCREEN_UP, 0, 162, 256, 192, DARK)
+  end
+  if n == "intro" then
+    if i == 1 then
+      fox(70, 140, floor(t / 30) % 2)
+      for k = 0, 4 do berry(110 + k * 18, 148) end
+    elseif i == 2 then
+      local rx = max(130, 270 - t * 3)
+      fox(60, 140, 0)
+      robot(t < 150 and rx or 130 + (t - 150) * 3, 129, t < 47 and 1 + floor(t / 6) % 2 or (t < 150 and 0 or 1), t < 150)
+      for k = 0, 4 do  -- os morangos voam ate o robo
+        local q = max(0, min(1, (t - 60 - k * 12) / 30))
+        if q < 1 then berry(110 + k * 18 + (140 - 110 - k * 18) * q, 148 - sin(q * 3.14) * 40) end
+      end
+    elseif i == 3 then
+      robot(112, 80, 3)
+      for k = 0, 7 do
+        local r, a = (t % 120) * 1.6, k * 0.785
+        berry(122 + math.cos(a) * r, 90 + sin(a) * r)
+      end
+    else
+      fox(-24 + t * 2, 140, run)
+    end
+  else
+    if i == 1 then
+      local sh = t % 4 < 2 and 2 or -2
+      if t < 150 then
+        robot(112 + sh, 129, 7)
+        for k = 0, 3 do bum(105 + (k * 29 + t) % 40, 120 + (k * 17 + t * 2) % 36, t + k * 3) end
+      elseif t < 165 then rect(SCREEN_UP, 0, 0, 256, 192, WHITE)
+      else for k = 0, 7 do
+        local r = (t - 165) * 2
+        bum(120 + math.cos(k * 0.785) * r, 140 + sin(k * 0.785) * r, t)
+      end end
+      fox(40, 140, 0)
+    elseif i == 2 then
+      local sx, sy = min(100, -64 + t * 2), min(130, 20 + t)
+      if cut.ship then clip(cut.ship, sx, sy, 0, floor(t / 4) % 2 * 32, 64, 32) end
+      if t < 170 then fox(max(130, 220 - t), 140, t < 90 and run or 0, true) end
+      for k = 0, 2 do if t < 170 then berry(max(150, 244 - t) + k * 14, 148) end end
+    else
+      local drop = min(70, floor(t / 3))
+      if cut.planet then clip(cut.planet, 20, 100 + drop, 0, 0, 64, 64) end
+      if cut.ship then clip(cut.ship, 30 + floor(t * 0.8), 100 - floor(t * 0.3), 0, floor(t / 4) % 2 * 32, 64, 32) end
+    end
+  end
+  end
+  rect(SCREEN_DOWN, 0, 0, 256, 192, DARK)
+  local lines = TEXT[n][i]
+  for k = 1, 2 do screen.print(SCREEN_DOWN, 128 - #lines[k] * 3, 60 + k * 16, lines[k]:sub(1, max(0, floor(t / 2) - (k - 1) * #lines[1])), WHITE) end
+  screen.print(SCREEN_DOWN, 50, 170, "A: avancar   START: pular", GREY)
+end
+
 -- ---------- loop principal ----------
 loadGame()
 while true do
   Controls.read()
   if not update() then break end
-  draw()
+  if st == "cut" then cutDraw() else draw() end
   drawFade()
   render()
 end
