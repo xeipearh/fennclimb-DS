@@ -74,11 +74,15 @@ local SFX = { jump = 2, walljump = 3, dash = 4, spring = 5, crystal = 6, brk = 7
 local SND, sndOn, curMusic, musH = false, true, nil, nil
 local SND_MSG = "sem soundbank.bin"
 if Sound and Sound.loadBank then
-  local p = findFile("musicas.bin")
-  if p then  -- banco novo: uma musica por mundo
-    MUS = { menu = 0, w1 = 1, w2 = 2, w3 = 3, w4 = 4, w5 = 5, w6 = 6 }
-    SFX = { jump = 7, walljump = 8, dash = 9, spring = 10, crystal = 11, brk = 12, death = 13, berry = 14, clear = 15 }
-  else p = findFile("soundbank.bin") end
+  local p = findFile("musicas.bin") or findFile("soundbank.bin")
+  local count = 0
+  if p then
+    pcall(function() local f = io.open(p, "rb"); count = f:read(1):byte(); f:close() end)
+  end
+  if count >= 19 then  -- banco novo (pode vir com o nome soundbank.bin)
+    MUS = { menu = 0, w1 = 1, w2 = 2, w3 = 3, w4 = 4, w5 = 5, w6 = 6, ci = 7, cf = 8, boss = 9 }
+    SFX = { jump = 10, walljump = 11, dash = 12, spring = 13, crystal = 14, brk = 15, death = 16, berry = 17, clear = 18 }
+  end
   if p then
     if pcall(Sound.loadBank, p) then
       local ok = pcall(function()
@@ -103,11 +107,14 @@ local function music(name)
   local ok, h = pcall(Sound.startSFX, MUS[name])
   if ok and h then
     musH = h
-    pcall(Sound.setSFXVolume, h, 200)
+    pcall(Sound.setSFXVolume, h, 255)
   end
 end
 local function sfx(name)
-  if SND and sndOn and SFX[name] then pcall(Sound.startSFX, SFX[name]) end
+  if SND and sndOn and SFX[name] then
+    local ok, h = pcall(Sound.startSFX, SFX[name])
+    if ok and h then pcall(Sound.setSFXVolume, h, 100) end
+  end
 end
 local function setSound(on)
   sndOn = on
@@ -171,6 +178,41 @@ local OFFS = { { 0, 1, 0, -1, 1, 0 }, { 1, 0, -1, 1, 0, -1 }, { -1, 1, 0, 0, 1, 
 -- ---------- save ----------
 local SV = { unlocked = 1, deaths = 0, ber = {} }
 local SAVES = { "sd:/fennclimb.sav", "fat:/fennclimb.sav", "fennclimb.sav" }
+-- ---------- idioma ----------
+local LANG = 1  -- 1 portugues, 2 ingles, 3 espanhol
+local DICT = {
+  ["JOGAR"] = { "PLAY", "JUGAR" }, ["FASES"] = { "LEVELS", "FASES" }, ["OPCOES"] = { "OPTIONS", "OPCIONES" },
+  ["VOLTAR"] = { "BACK", "VOLVER" }, ["IDIOMA"] = { "LANGUAGE", "IDIOMA" },
+  ["ESCALE A MONTANHA!"] = { "CLIMB THE MOUNTAIN!", "SUBE LA MONTANA!" }, ["aperte A"] = { "press A", "pulsa A" },
+  ["D-PAD + A ou toque"] = { "D-PAD + A or touch", "D-PAD + A o toca" },
+  ["PAUSA"] = { "PAUSE", "PAUSA" }, ["CONTINUAR"] = { "CONTINUE", "CONTINUAR" },
+  ["REINICIAR SALA"] = { "RESTART ROOM", "REINICIAR SALA" }, ["VOLTAR AO MAPA"] = { "BACK TO MAP", "VOLVER AL MAPA" },
+  ["SOM"] = { "SOUND", "SONIDO" }, ["FASE CONCLUIDA!"] = { "LEVEL COMPLETE!", "FASE SUPERADA!" },
+  ["Fases:    "] = { "Levels:   ", "Fases:    " }, ["Morangos: "] = { "Berries:  ", "Fresas:   " },
+  ["Mortes:   "] = { "Deaths:   ", "Muertes:  " },
+  ["FIM"] = { "THE END", "FIN" }, ["JORNADA COMPLETA"] = { "JOURNEY COMPLETE", "VIAJE COMPLETO" },
+  ["Enfim, um bom descanso."] = { "Time for a well-earned rest.", "Por fin, un buen descanso." },
+  ["Toque para voltar"] = { "Touch to return", "Toca para volver" },
+}
+local function tr(t)
+  if LANG == 1 then return t end
+  local d = DICT[t]
+  return d and d[LANG - 1] or t
+end
+local LANGS = { "sd:/fennclimb.lang", "fat:/fennclimb.lang", "fennclimb.lang" }
+local function langFile(mode)
+  for _, p in ipairs(LANGS) do
+    local ok, f = pcall(io.open, p, mode)
+    if ok and f then return f end
+  end
+end
+pcall(function() local f = langFile("r"); if f then LANG = tonumber(f:read(1)) or 1; f:close() end end)
+if LANG < 1 or LANG > 3 then LANG = 1 end
+local function setLang(n)
+  LANG = n
+  pcall(function() local f = langFile("w"); if f then f:write(tostring(n)); f:close() end end)
+end
+
 local function openSave(mode)
   for _, p in ipairs(SAVES) do
     local ok, f = pcall(io.open, p, mode)
@@ -464,6 +506,7 @@ local function clip(im, x, y, u, v, w, h)
   if w > 0 and h > 0 then screen.blit(SCREEN_UP, x, y, im, u, v, w, h) end
 end
 local function boom(x, y, sk)  -- x,y logicos
+  if #fxs >= 10 then table.remove(fxs, 1) end
   fxs[#fxs + 1] = { x = x * Z, y = y * Z, t = 0 }
   shake = max(shake, sk or 6)
 end
@@ -488,13 +531,16 @@ local function arena()  -- 6-4: sala do chefe
     end
   end
   for y = 38, GH - 1 do L.rows[y] = {} end
+  L.mini = { { 182, 102, 246, 106, WHITE }, { 182, 30, 184, 102, WHITE }, { 244, 30, 246, 102, WHITE } }
   L.goal = { x = -200, y = -200 }  -- a saida aparece quando o chefe cai
   boss = { x = 200, y = 288, d = -1, st = "wait", t = 0, n = 0, vx = 0, vy = 0, hp = 5, inv = 0, php = 3, pinv = 60, die = 0 }
 end
 
 local function spawnFoes()
-  if foeImg == nil then foeImg, bossImg, fxImg = img("inimigos.png"), img("chefe.png"), img("fx.png")
-  if rayImg == nil then rayImg = img("raio.png") end end
+  foeImg = foeImg or img("inimigos.png")  -- cada uma carrega uma vez so
+  bossImg = bossImg or img("chefe.png")
+  fxImg = fxImg or img("fx.png")
+  rayImg = rayImg or img("raio.png")
   boss, fxs, shake, L.foes = nil, {}, 0, {}
   if bossMode then arena(); return end
   local runs = {}
@@ -534,6 +580,7 @@ local function stompBounce(jh)
 end
 
 -- raposa de metal: x = centro, y = pes (logico)
+local function go(state) boss.st, boss.t = state, 0 end
 local BOSS_MOVES = { "run", "beam", "jump", "run", "jump", "beam" }
 local function updateBoss(jh)
   local b = boss
@@ -547,7 +594,6 @@ local function updateBoss(jh)
   if b.inv > 0 then b.inv = b.inv - 1 end
   if b.pinv > 0 then b.pinv = b.pinv - 1 end
   local rage = 5 - b.hp  -- fica mais rapido a cada golpe
-  local function go(state) b.st, b.t = state, 0 end
   if b.st == "wait" then
     b.d = P.x + 3 < b.x and -1 or 1
     if b.t > 45 - rage * 6 then
@@ -605,6 +651,23 @@ local function updateFoes(jh)  -- devolve: "die", "stomp" ou nil
     end
   end
   return res
+end
+
+local AMB = { hex("fff6a0"), hex("7df9ff"), hex("ffffff"), hex("d9d4ff"), hex("ff9ac0"), hex("ff8de1"), hex("ff8a2a") }
+local BG_BOSS = { wi = 7 }
+local function ambient(wi, t, cx, cy)
+  local c, fill = AMB[wi], screen.drawFillRect
+  local vx = (wi == 3 and 0.7) or (wi == 5 and 0.5) or 0.08
+  local vy = (wi == 3 and 0.6) or (wi == 5 and 0.25) or ((wi >= 6) and -0.5) or 0.05
+  for i = 1, 12 do
+    local x = floor(i * 83 + t * vx * (1 + i % 3 * 0.4) - cx * 0.4 + sin(t * 0.04 + i) * 6) % 254
+    local y = floor(i * 47 + t * vy * (1 + i % 2 * 0.5) - cy * 0.4 + sin(t * 0.03 + i * 2) * 4) % 188
+    local k = (floor(t / 12) + i) % 6
+    if k > 0 then
+      local z = (i % 4 == 0) and 3 or 2
+      fill(SCREEN_UP, x, y, x + z, y + z, c)
+    end
+  end
 end
 
 local function drawFoes(cx, cy)
@@ -973,7 +1036,8 @@ local function countBerries()
   for w = 1, 6 do for f = 1, 4 do if hasBerry(w, f) then n = n + 1 end end end
   return n
 end
-local BT_TITLE = { { 56, 40, 200, 72, "JOGAR" }, { 56, 84, 200, 108, "FASES" } }
+local BT_TITLE = { { 56, 34, 200, 56, "JOGAR" }, { 56, 62, 200, 84, "FASES" }, { 56, 90, 200, 112, "OPCOES" } }
+local BT_OPT = { { 56, 44, 200, 66, "PORTUGUES" }, { 56, 72, 200, 94, "ENGLISH" }, { 56, 100, 200, 122, "ESPANOL" }, { 56, 140, 200, 162, "VOLTAR" } }
 local BT_PAUSE = { { 48, 44, 208, 66, "CONTINUAR" }, { 48, 72, 208, 94, "REINICIAR SALA" }, { 48, 100, 208, 122, "VOLTAR AO MAPA" }, { 48, 128, 208, 150, "SOM" } }
 local BT_PLAY = { { 8, 166, 96, 186 }, { 160, 166, 248, 186 } }
 local BT_CLEAR = { 48, 140, 208, 166 }
@@ -991,7 +1055,11 @@ local function playStep(mx, my, jh, pj, pd)
   if ev.jumped then sfx("jump"); burst(cx, cy + 4, 4, GREY, 1) end
   if ev.wjump then sfx("walljump") end
   if ev.cry then sfx("crystal") end
-  if ev.dashed then burst(cx, cy, 10, CYAN, 2); sfx("dash") end
+  if ev.dashed then
+      burst(cx, cy, 14, CYAN, 3.2)
+      burst(cx, cy, 8, WHITE, 1.8)
+      sfx("dash")
+    end
   if ev.broke then burst(cx, cy, 8, CRACK, 2.5); sfx("brk") end
   if ev.spr then burst(cx, cy + 8, 6, YEL, 1.5); sfx("spring") end
   if ev.landed then burst(cx, cy + 8, 4, WHITE, 0.8) end
@@ -1020,7 +1088,9 @@ end
 local function update()
   stT = stT + 1
   tick = tick + 1
-  if st == "title" or st == "select" or st == "win" or st == "transition" then music("menu") else music(MUS.stage and "stage" or ("w" .. S.w)) end
+  if st ~= "cut" then  -- a cutscene escolhe a propria musica
+    if st == "title" or st == "options" or st == "select" or st == "win" or st == "transition" then music("menu") else music(MUS.stage and "stage" or (bossMode and "boss" or ("w" .. S.w))) end
+  end
   local np, h = Keys.newPress, Keys.held
   if ending and not fade then
     ending = false
@@ -1035,12 +1105,24 @@ local function update()
   end
 
   if st == "title" then
-    if np.Up or np.Down then menuSel = 3 - menuSel end
+    if np.Up then menuSel = (menuSel - 2) % 3 + 1 end
+    if np.Down then menuSel = menuSel % 3 + 1 end
     local choice
     if np.A or np.Start then choice = menuSel end
     if Stylus.newPress then for i, b in ipairs(BT_TITLE) do if inside(b) then choice = i end end end
     if choice == 1 then fadeTo(function() startCut("intro") end, "bars")
-    elseif choice == 2 then fadeTo(function() st = "select" end) end
+    elseif choice == 2 then fadeTo(function() st = "select" end)
+    elseif choice == 3 then fadeTo(function() st, menuSel = "options", LANG end) end
+
+  elseif st == "options" then
+    if np.Up then menuSel = max(1, menuSel - 1) end
+    if np.Down then menuSel = min(4, menuSel + 1) end
+    local choice
+    if np.A or np.Start then choice = menuSel end
+    if np.B then choice = 4 end
+    if Stylus.newPress then for i, b in ipairs(BT_OPT) do if inside(b) then choice = i end end end
+    if choice == 4 then fadeTo(function() st, menuSel = "title", 3 end)
+    elseif choice then setLang(choice); menuSel = choice end
 
   elseif st == "select" then
     if np.Left then sel.w = max(1, sel.w - 1) end
@@ -1143,7 +1225,7 @@ local function drawScene()
     shake = shake - 1
     cy = max(0, min(MAXCY, cy + (shake % 4 < 2 and 2 or -2)))
   end
-  drawBg(bossMode and { wi = 7 } or getMenuBg(S.w), floor(cx * 0.1), floor(cy * 0.25))
+  drawBg(bossMode and BG_BOSS or getMenuBg(S.w), floor(cx * 0.1), floor(cy * 0.25))
   local x0, x1, blit, grid = cx - TS, cx + SW, screen.blit, L.grid
   for ty = floor(cy / TS), min(GH - 1, floor((cy + SH - 1) / TS)) do
     local r, sy = L.rows[ty], ty * TS - cy
@@ -1165,6 +1247,7 @@ local function drawScene()
     local fy = 38 * TS - cy
     if fy < 192 then rect(SCREEN_UP, 0, max(0, fy), 256, 192, DARK) end
   end
+  ambient(bossMode and 7 or S.w, L.tick, cx, cy)
   drawFoes(cx, cy)
 
   for _, m in ipairs(L.mp) do
@@ -1206,13 +1289,25 @@ local function drawScene()
     end
     local px = S2(P.x - 6) - cx
     local py = S2(P.y - 5) - cy
-    -- rastro azul enquanto o dash acontece
+    -- rastro de dash bem mais forte e longo (estilo Sonic / Celeste)
     if P.dt > 0 then
-      for k = 3, 1, -1 do
-        local ax = px - floor((P.dx or 0) * k * 5)
-        local ay = py - floor((P.dy or 0) * k * 4)
+      local dx, dy = P.dx or 0, P.dy or 0
+      -- ghosts longos da raposa
+      for k = 7, 1, -1 do
+        local ax = px - floor(dx * k * 6)
+        local ay = py - floor(dy * k * 5)
         if onScreen(ax, ay) then
           screen.blit(SCREEN_UP, ax, ay, FOX, fr * FS, row * FS, FS, FS)
+        end
+      end
+      -- faixas de energia cyan atrás
+      for k = 1, 5 do
+        local ax = px - floor(dx * k * 7) + 8
+        local ay = py - floor(dy * k * 6) + 10
+        local s = 3 + (k % 2)
+        if onScreen(ax, ay) then
+          rect(SCREEN_UP, ax, ay, ax + s, ay + s, CYAN)
+          rect(SCREEN_UP, ax + 2, ay - 2, ax + 2 + s, ay - 2 + s, WHITE)
         end
       end
     end
@@ -1225,8 +1320,13 @@ local function drawScene()
   end
   if banT > 0 then
     local n = string.upper(FASE_NAMES[S.w][S.f])
-    rect(SCREEN_UP, 0, 6, 255, 22, DARK)
-    screen.print(SCREEN_UP, 128 - #n * 3, 10, n, WHITE)
+    local alpha = banT > 120 and (150 - banT) or (banT < 30 and banT or 30)
+    -- barra mais dramatica no inicio da fase
+    rect(SCREEN_UP, 0, 0, 255, 28, DARK)
+    rect(SCREEN_UP, 0, 28, 255, 30, accC or ON1)
+    screen.print(SCREEN_UP, 128 - #n * 3, 8, n, WHITE)
+    local sub = "MUNDO " .. S.w .. "  ·  FASE " .. S.f
+    screen.print(SCREEN_UP, 128 - #sub * 3, 18, sub, accC or CYAN)
   end
   return cx, cy
 end
@@ -1255,7 +1355,7 @@ local function drawHUD(cx, cy)
   end
 end
 
-local function centered(scr, y, txt, c) screen.print(scr, 128 - #txt * 3, y, txt, c or WHITE) end
+local function centered(scr, y, txt, c) txt = tr(txt); screen.print(scr, 128 - #txt * 3, y, txt, c or WHITE) end
 
 local function sceneUp(wi, foxX)
   local w = WORLDS[wi]
@@ -1322,16 +1422,23 @@ end
 local function draw()
   if st == "title" then
     drawLogo()
-    bgDown("ESCALE A MONTANHA!")
-    for i, b in ipairs(BT_TITLE) do drawBtn(b, b[5], i == menuSel) end
+    bgDown(tr("ESCALE A MONTANHA!"))
+    for i, b in ipairs(BT_TITLE) do drawBtn(b, tr(b[5]), i == menuSel) end
     rect(SCREEN_DOWN, 26, 124, 232, 168, SHADOW)
     grad(SCREEN_DOWN, 24, 122, 230, 166, hex("221c48"), hex("120f26"))
     screen.drawRect(SCREEN_DOWN, 24, 122, 230, 166, hex("4a4290"))
-    screen.print(SCREEN_DOWN, 36, 130, "Fases:    " .. (SV.unlocked - 1) .. "/24", WHITE)
-    screen.print(SCREEN_DOWN, 36, 142, "Morangos: " .. countBerries() .. "/24", RED)
-    screen.print(SCREEN_DOWN, 36, 154, "Mortes:   " .. SV.deaths, GREY)
+    screen.print(SCREEN_DOWN, 36, 130, tr("Fases:    ") .. (SV.unlocked - 1) .. "/24", WHITE)
+    screen.print(SCREEN_DOWN, 36, 142, tr("Morangos: ") .. countBerries() .. "/24", RED)
+    screen.print(SCREEN_DOWN, 36, 154, tr("Mortes:   ") .. SV.deaths, GREY)
     screen.blit(SCREEN_DOWN, 198, 138, TILES, 4 * TS, 6 * TS, TS, TS)
     centered(SCREEN_DOWN, 178, "D-PAD + A ou toque", GREY)
+  elseif st == "options" then
+    drawLogo()
+    bgDown(tr("OPCOES"))
+    centered(SCREEN_DOWN, 32, "IDIOMA", GREY)
+    for i, b in ipairs(BT_OPT) do drawBtn(b, tr(b[5]), i == menuSel) end
+    local b = BT_OPT[LANG]  -- marca o idioma atual
+    rect(SCREEN_DOWN, b[1] - 14, b[2] + 8, b[1] - 6, b[2] + 14, YEL)
   elseif st == "select" then
     drawSelect()
   elseif st == "play" or st == "dead" then
@@ -1340,47 +1447,90 @@ local function draw()
     drawScene()
     rect(SCREEN_UP, 64, 80, 191, 110, DARK)
     centered(SCREEN_UP, 91, "PAUSA", YEL)
-    bgDown("PAUSA")
+    bgDown(tr("PAUSA"))
     for i, b in ipairs(BT_PAUSE) do
       local label = b[5]
       if i == 4 then label = SND and ("SOM: " .. (sndOn and "LIGADO" or "DESLIGADO")) or ("SOM: " .. SND_MSG) end
-      drawBtn(b, label, i == menuSel)
+      drawBtn(b, tr(label), i == menuSel)
     end
   elseif st == "clear" then
     drawScene()
     rect(SCREEN_UP, 32, 70, 223, 120, DARK)
     centered(SCREEN_UP, 82, "FASE CONCLUIDA!", accC)
     centered(SCREEN_UP, 100, FASE_NAMES[S.w][S.f], WHITE)
-    bgDown("FASE CONCLUIDA!")
+    bgDown(tr("FASE CONCLUIDA!"))
     centered(SCREEN_DOWN, 40, "Tempo:   " .. fmt(S.frames), CYAN)
     centered(SCREEN_DOWN, 50, "Mortes:  " .. S.deaths, GREY)
     centered(SCREEN_DOWN, 70, "Morango: " .. S.berries .. "/1", RED)
     drawBtn(BT_CLEAR, "CONTINUAR", true)
   elseif st == "transition" then
-    -- tela de transicao de mundo
+    -- tela de transicao de mundo (mais dramatica)
     local nw = WORLDS[sel.w]
     local sky1, sky2 = hex(nw.sky[1]), hex(nw.sky[2])
+    local acc = hex(nw.acc)
     screen.drawGradientRect(SCREEN_UP, 0, 0, 255, 191, sky1, sky1, sky2, sky2)
-    -- estrelas ou particulas
-    for i = 0, 20 do
-      local x = (i * 37 + floor(tick * 0.7)) % 256
-      local y = (i * 53 + floor(tick * 0.3)) % 180
-      rect(SCREEN_UP, x, y, x, y, (i % 3 == 0) and WHITE or GREY)
+
+    -- chuva de particulas / estrelas densas
+    for i = 0, 48 do
+      local speed = 0.6 + (i % 5) * 0.35
+      local x = (i * 41 + floor(tick * speed)) % 256
+      local y = (i * 29 + floor(tick * (0.4 + (i % 3) * 0.2))) % 192
+      local sz = (i % 7 == 0) and 2 or 1
+      local col = (i % 4 == 0) and acc or ((i % 3 == 0) and WHITE or GREY)
+      rect(SCREEN_UP, x, y, x + sz, y + sz, col)
     end
-    drawBg(getMenuBg(sel.w), floor(stT / 8) % 24, 95)
-    local k = 1 - min(1, stT / 30)
-    local dy = floor(k * k * 150)
-    rect(SCREEN_UP, 20, 50 + dy, 235, 150 + dy, DARK)
-    screen.drawRect(SCREEN_UP, 20, 50 + dy, 235, 150 + dy, hex(nw.acc))
-    centered(SCREEN_UP, 62 + dy, "MUNDO " .. sel.w, hex(nw.acc))
-    centered(SCREEN_UP, 82 + dy, nw.n, WHITE)
+
+    -- faixas diagonais de energia passando
+    local band = floor(stT * 2.2) % 280 - 40
+    for b = 0, 3 do
+      local bx = band + b * 18
+      if bx > -20 and bx < 276 then
+        rect(SCREEN_UP, bx, 0, bx + 3, 192, acc)
+        rect(SCREEN_UP, bx + 4, 0, bx + 5, 192, WHITE)
+      end
+    end
+
+    drawBg(getMenuBg(sel.w), floor(stT / 6) % 32, 80 + floor(sin(stT * 0.05) * 8))
+
+    -- card principal com entrada mais lenta e sombra
+    local k = 1 - min(1, stT / 42)
+    local dy = floor(k * k * 170)
+    local pulse = floor(sin(stT * 0.12) * 2)
+
+    rect(SCREEN_UP, 14, 42 + dy, 242, 158 + dy, SHADOW)
+    rect(SCREEN_UP, 18, 46 + dy, 238, 154 + dy, DARK)
+    screen.drawRect(SCREEN_UP, 18, 46 + dy, 238, 154 + dy, acc)
+    screen.drawRect(SCREEN_UP, 20, 48 + dy, 236, 152 + dy, WHITE)
+
+    -- numero do mundo grande
+    centered(SCREEN_UP, 58 + dy + pulse, "MUNDO " .. sel.w, acc)
+    -- nome
+    centered(SCREEN_UP, 80 + dy, nw.n, WHITE)
+    -- subtitulo
     centered(SCREEN_UP, 100 + dy, nw.sub, GREY)
-    if stT > 40 then
-      centered(SCREEN_UP, 130 + dy, "A / START para continuar", GREY)
+
+    -- linha decorativa
+    rect(SCREEN_UP, 60, 118 + dy, 196, 119 + dy, acc)
+
+    if stT > 50 then
+      local blink = (floor(stT / 18) % 2 == 0)
+      if blink then
+        centered(SCREEN_UP, 136 + dy, "A / START para continuar", ON1)
+      else
+        centered(SCREEN_UP, 136 + dy, "A / START para continuar", GREY)
+      end
     end
+
+    -- tela de baixo
     bgDown("NOVO MUNDO")
+    rect(SCREEN_DOWN, 12, 28, 244, 148, SHADOW)
+    grad(SCREEN_DOWN, 10, 26, 242, 146, hex("221c48"), hex("120f26"))
+    screen.drawRect(SCREEN_DOWN, 10, 26, 242, 146, acc)
+
     for i, tip in ipairs(nw.tips) do
-      screen.print(SCREEN_DOWN, 20, 40 + (i - 1) * 22, tip, WHITE)
+      local ty = 38 + (i - 1) * 22
+      rect(SCREEN_DOWN, 20, ty + 4, 24, ty + 8, acc)
+      screen.print(SCREEN_DOWN, 32, ty, tip, WHITE)
     end
     centered(SCREEN_DOWN, 160, "Prepare-se...", GREY)
   elseif st == "win" then
@@ -1439,7 +1589,7 @@ end
 
 -- ---------- cutscenes ----------
 local cut = { name = "intro", i = 1, t = 0 }
-local TEXT = {
+local TEXTS = { {
   intro = { { "Na floresta, a raposa guardava", "seus preciosos morangos." },
             { "Ate que um robo apareceu...", "e roubou todos eles!" },
             { "Depois, espalhou os morangos", "por varios mundos." },
@@ -1447,28 +1597,95 @@ local TEXT = {
   final = { { "O robo nao aguentou.", "Seus circuitos vao explodir!" },
             { "Com os morangos de volta,", "a nave chega para o resgate." },
             { "La de cima, ela ve o vilao explodir", "e segue rumo a casa.  FIM" } },
-}
+},
+{ intro = { { "In the forest, the fox kept", "her precious strawberries." },
+            { "Until a robot showed up...", "and stole every single one!" },
+            { "Then it scattered them", "across many worlds." },
+            { "The fox won't let it slide.", "Time to get them all back!" } },
+  final = { { "The robot couldn't take it.", "Its circuits are about to blow!" },
+            { "With the strawberries back,", "a ship arrives to the rescue." },
+            { "From up there she watches it blow", "and heads back home.  THE END" } } },
+{ intro = { { "En el bosque, la zorra guardaba", "sus preciadas fresas." },
+            { "Hasta que aparecio un robot...", "y se las robo todas!" },
+            { "Luego las esparcio", "por varios mundos." },
+            { "La zorra no lo va a permitir.", "Hora de recuperarlo todo!" } },
+  final = { { "El robot no aguanto.", "Sus circuitos van a explotar!" },
+            { "Con las fresas de vuelta,", "una nave llega al rescate." },
+            { "Desde arriba lo ve explotar", "y vuelve a casa.  FIN" } } } }
 startCut = function(name)
   cut.name, cut.i, cut.t, st = name, 1, 0, "cut"
   bossImg = bossImg or img("chefe.png")
   fxImg = fxImg or img("fx.png")
   cut.ship = cut.ship or img("nave.png")
-  cut.planet = cut.planet or img("planeta.png")
-  if name == "final" then cut.fim = cut.fim or img("final.png") end
+  cut.planet = nil
 end
+-- memoria de video e curta: solta os desenhos grandes antes de uma imagem cheia
+local winImg
+local function drop(i) if i then pcall(Image.destroy, i) end end
+local function freeVram()
+  drop(bgImg); drop(foeImg); drop(bossImg); drop(fxImg); drop(rayImg)
+  drop(cut.ship); drop(cut.planet)
+  bgImg, bgImgW, foeImg, bossImg, fxImg, rayImg, cut.ship, cut.planet = nil, nil, nil, nil, nil, nil, nil, nil
+end
+-- carrega so quando precisa e solta ao sair da tela
+local function screens()
+  if st ~= "cut" and cut.fim ~= nil then drop(cut.fim); cut.fim = nil end
+  if st ~= "win" and winImg ~= nil then drop(winImg); winImg = nil end
+  if st == "cut" and cut.name == "final" and cut.i == 3 and cut.fim == nil then
+    freeVram(); cut.fim = img("final.png")
+    if cut.fim then fxImg = img("fx.png") end
+  elseif st == "win" and winImg == nil then
+    drop(cut.fim); cut.fim = nil; freeVram(); winImg = img("vitoria.png")
+  end
+end
+local FIRE = { hex("ff8a2a"), hex("ffd23f"), hex("fff0a0") }
+local function drawWin()
+  local t, fill = stT, screen.drawFillRect
+  screen.blit(SCREEN_UP, 0, 0, winImg, 0, 0, 256, 192)
+  for i = 1, 7 do  -- chama e fagulhas
+    local k = (t * (1 + i % 3) / 2 + i * 13) % 40
+    local x = floor(100 + sin((t + i * 9) * 0.11) * (3 + k / 6) + (i % 3 - 1) * 4)
+    local y = floor(160 - k * 1.6)
+    local z = k < 14 and 2 or 1
+    fill(SCREEN_UP, x, y, x + z, y + z, FIRE[i % 3 + 1])
+  end
+  for i = 1, 8 do  -- estrelas piscando
+    if (floor(t / 14) + i) % 4 == 0 then
+      local x, y = (i * 61) % 240 + 8, (i * 29) % 70 + 6
+      fill(SCREEN_UP, x - 2, y, x + 3, y + 1, WHITE); fill(SCREEN_UP, x, y - 2, x + 1, y + 3, WHITE)
+    end
+  end
+  local m = t % 240  -- estrela cadente
+  if m < 30 then for k = 0, 5 do fill(SCREEN_UP, 40 + m * 4 - k * 4, 20 + m - k, 43 + m * 4 - k * 4, 21 + m - k, k < 2 and WHITE or GREY) end end
+  for k = 0, 2 do  -- zzz
+    local q = (t / 2 + k * 20) % 60
+    screen.print(SCREEN_UP, floor(146 + q / 3 + sin(q / 8) * 3), floor(140 - q * 0.7), "z", WHITE)
+  end
+  if t > 40 then centered(SCREEN_UP, 41, "FIM", BLACK); centered(SCREEN_UP, 40, "FIM", YEL) end
+  rect(SCREEN_DOWN, 0, 0, 256, 192, DARK)
+  screen.drawRect(SCREEN_DOWN, 14, 14, 242, 178, PANEL2)
+  centered(SCREEN_DOWN, 28, "JORNADA COMPLETA", YEL)
+  centered(SCREEN_DOWN, 52, "Enfim, um bom descanso.", WHITE)
+  local b = countBerries()
+  screen.print(SCREEN_DOWN, 76, 90, tr("Morangos: ") .. b .. "/24", RED)
+  screen.print(SCREEN_DOWN, 76, 108, tr("Mortes:   ") .. SV.deaths, GREY)
+  for i = 0, 23 do rect(SCREEN_DOWN, 56 + (i % 12) * 12, 130 + floor(i / 12) * 10, 62 + (i % 12) * 12, 136 + floor(i / 12) * 10, i < b and RED or PANEL) end
+  if floor(t / 30) % 2 == 0 then centered(SCREEN_DOWN, 160, "Toque para voltar", GREY) end
+end
+
 local function leave()
-  if cut.name == "intro" then  -- comeca na fase mais avancada ja liberada
-    local n = max(1, min(24, SV.unlocked))
-    sel.w, sel.f = floor((n - 1) / 4) + 1, (n - 1) % 4 + 1
-    startFase(sel.w, sel.f)
+  if cut.name == "intro" then  -- JOGAR = jogo novo; para continuar, use FASES
+    sel.w, sel.f = 1, 1
+    startFase(1, 1)
   else st, stT = "win", 0 end
 end
 cutUpdate = function(np)
   cut.t = cut.t + 1
-  music("menu")
+  local m = cut.name == "intro" and "ci" or "cf"
+  music(MUS[m] and m or "menu")
   if np.Start then fadeTo(leave)
   elseif np.A or Stylus.newPress or cut.t > ((cut.name == "final" and cut.i == 3) and 900 or 360) then
-    if cut.i < #TEXT[cut.name] then fadeTo(function() cut.i, cut.t = cut.i + 1, 0 end, "bars")
+    if cut.i < #TEXTS[LANG][cut.name] then fadeTo(function() cut.i, cut.t = cut.i + 1, 0 end, "bars")
     else fadeTo(leave, "bars") end
   end
   return true
@@ -1513,6 +1730,7 @@ cutDraw = function()
     else
       fox(-24 + t * 2, 140, run)
     end
+    ambient(i == 3 and 4 or 1, t, 0, 0)
   else
     if i == 1 then
       local sh = t % 4 < 2 and 2 or -2
@@ -1538,9 +1756,9 @@ cutDraw = function()
   end
   end
   rect(SCREEN_DOWN, 0, 0, 256, 192, DARK)
-  local lines = TEXT[n][i]
+  local lines = TEXTS[LANG][n][i]
   for k = 1, 2 do screen.print(SCREEN_DOWN, 128 - #lines[k] * 3, 60 + k * 16, lines[k]:sub(1, max(0, floor(t / 2) - (k - 1) * #lines[1])), WHITE) end
-  screen.print(SCREEN_DOWN, 50, 170, "A: avancar   START: pular", GREY)
+  screen.print(SCREEN_DOWN, 50, 170, LANG == 2 and "A: next   START: skip" or (LANG == 3 and "A: seguir   START: saltar" or "A: avancar   START: pular"), GREY)
 end
 
 -- ---------- loop principal ----------
@@ -1548,7 +1766,8 @@ loadGame()
 while true do
   Controls.read()
   if not update() then break end
-  if st == "cut" then cutDraw() else draw() end
+  screens()
+  if st == "cut" then cutDraw() elseif st == "win" and winImg then drawWin() else draw() end
   drawFade()
   render()
 end
