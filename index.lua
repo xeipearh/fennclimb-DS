@@ -406,10 +406,10 @@ drawBg = function(bg, ox, oy)
     return
   end
   -- sem PNG: ceu + silhuetas simples
-  local w = WORLDS[bg.wi]
+  local w = WORLDS[bg.wi] or WORLDS[6]
   local c1, c2 = hex(w.sky[1]), hex(w.sky[2])
   screen.drawGradientRect(SCREEN_UP, 0, 0, 256, 192, c1, c1, c2, c2)
-  for i = 1, #bg.far do
+  for i = 1, #(bg.far or {}) do
     local r = bg.far[i]
     local y0, y1 = max(0, r[2] - floor(oy * 0.5)), min(192, r[4] - floor(oy * 0.5))
     if y1 > y0 then screen.drawFillRect(SCREEN_UP, max(0, r[1]), y0, min(256, r[3]), y1, r[5]) end
@@ -451,7 +451,7 @@ local function freeCanvases() end
 
 -- ---------- inimigos (estilo Sonic: pule em cima) ----------
 local foeImg
-local bossImg, fxImg, rayImg, jumpImg
+local bossImg, fxImg, rayImg
 local bossMode = false
 local boss, fxs, shake = nil, {}, 0
 local function img(n) return loadImg(n, true) or false end
@@ -473,16 +473,26 @@ local function arena()  -- 6-4: sala do chefe
       L.grid[y][x] = (y >= 36 or x == 0 or x == GW - 1 or (y == 30 and (x < 6 or x > 25))) and "#" or "."
     end
   end
-  L.spr, L.cry, L.ber, L.mp, L.wind = {}, {}, {}, {}, 0
+  L.spr, L.cry, L.ber, L.wind = {}, {}, {}, 0
+  -- duas plataformas voadoras: suba nelas para escapar do raio
+  L.mp = { { cx = 58, cy = 258, ax = 26, ay = 3, sp = 0.025, ph = 0, w = 24, x = 58, y = 261 },
+           { cx = 174, cy = 258, ax = 26, ay = 3, sp = 0.025, ph = 3.14, w = 24, x = 174, y = 255 } }
   L.start = { x = 32, y = 280 }
   P.x, P.y = 32, 280
+  buildCanvases()  -- sem isto a tela mostraria o mapa antigo
+  for y = 0, GH - 1 do
+    for _, t in ipairs(L.rows[y]) do
+      local col = (t.x == 0 or t.x == GW - 1) and 2 or (y == 30 and 3 or (y == 36 and 0 or 1))
+      t.u, t.v = col * TS, 10 * TS
+    end
+  end
   L.goal = { x = -200, y = -200 }  -- a saida aparece quando o chefe cai
   boss = { x = 200, y = 288, d = -1, st = "wait", t = 0, n = 0, vx = 0, vy = 0, hp = 5, inv = 0, php = 3, pinv = 60, die = 0 }
 end
 
 local function spawnFoes()
   if foeImg == nil then foeImg, bossImg, fxImg = img("inimigos.png"), img("chefe.png"), img("fx.png")
-  if rayImg == nil then rayImg, jumpImg = img("raio.png"), img("raposa_pulo.png") end end
+  if rayImg == nil then rayImg = img("raio.png") end end
   boss, fxs, shake, L.foes = nil, {}, 0, {}
   if bossMode then arena(); return end
   local runs = {}
@@ -1125,7 +1135,7 @@ local function drawScene()
     shake = shake - 1
     cy = max(0, min(MAXCY, cy + (shake % 4 < 2 and 2 or -2)))
   end
-  drawBg(getMenuBg(S.w), floor(cx * 0.1), floor(cy * 0.25))
+  drawBg(bossMode and { wi = 7 } or getMenuBg(S.w), floor(cx * 0.1), floor(cy * 0.25))
   local x0, x1, blit, grid = cx - TS, cx + SW, screen.blit, L.grid
   for ty = floor(cy / TS), min(GH - 1, floor((cy + SH - 1) / TS)) do
     local r, sy = L.rows[ty], ty * TS - cy
@@ -1194,12 +1204,7 @@ local function drawScene()
         end
       end
     end
-    if jumpImg and not P.onG and not P.sl and P.dt == 0 then  -- pose conforme a velocidade do salto
-      local q = P.vy < -3 and 0 or (P.vy < -0.8 and 1 or (P.vy < 1.2 and 2 or 3))
-      screen.blit(SCREEN_UP, px, py, jumpImg, q * FS, row * FS, FS, FS)
-    else
-      screen.blit(SCREEN_UP, px, py, FOX, fr * FS, row * FS, FS, FS)
-    end
+    screen.blit(SCREEN_UP, px, py, FOX, fr * FS, row * FS, FS, FS)
   end
 
   for _, q in ipairs(parts) do
